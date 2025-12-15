@@ -1,0 +1,21 @@
+# Prerequisites (Binaries and object files)
+*.d
+*.obj
+*.exe
+*.ilk
+*.pdb
+*.suo
+*.sdf
+*.opensdf
+*.lib
+*.dll
+
+# Build folder (The most important line)
+build/
+
+# VS Code User Settings
+.vscode/
+
+# OS generated files
+.DS_Store
+Thumbs.db
