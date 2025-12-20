@@ -29,9 +29,9 @@ This project follows a strict "first principles" learning approach:
 - [x] **Lab 0.5: Version Control** (Git init, .gitignore, GitHub repo)
 
 ### Phase 1: Physical Layer (The "Wire")
-- [ ] **Lab 1: The Optical Bit**
-    - [ ] Implement brightness thresholding logic
-    - [ ] Calibrate "Black" vs "White" levels
+- [X] **Lab 1: The Optical Bit**
+    - [X] Implement brightness thresholding logic
+    - [XS] Calibrate "Black" vs "White" levels
 - [ ] **Lab 2: Optical Clocking** (Fixed bit periods & mid-symbol sampling)
 - [ ] **Lab 3: Spatial Multiplexing** (Grid-based transmission)
 
