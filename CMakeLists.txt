@@ -24,3 +24,7 @@ message(STATUS "OpenCV library status:")
 message(STATUS "    version: ${OpenCV_VERSION}")
 message(STATUS "    libraries: ${OpenCV_LIBS}")
 message(STATUS "    include path: ${OpenCV_INCLUDE_DIRS}")
+
+# The Sender Executable
+add_executable(Sender src/sender.cpp)
+target_link_libraries(Sender ${OpenCV_LIBS})

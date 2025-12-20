@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Air Gap Sender</title>
+    <style>
+        body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; cursor: pointer; }
+        #screen { width: 100%; height: 100%; background-color: black; }
+        #status { position: absolute; color: grey; background: rgba(0,0,0,0.5); padding: 10px; pointer-events: none;}
+    </style>
+</head>
+<body>
+    <div id="screen"></div>
+    <div id="status">Tap screen to start<br>2Hz (500ms)</div>
+
+    <script>
+        const screen = document.getElementById('screen');
+        const status = document.getElementById('status');
+        let isWhite = false;
+        let interval = null;
+        
+        // 500ms per bit (Matches your C++ Receiver)
+        const BIT_DURATION = 500; 
+
+        document.body.addEventListener('click', () => {
+            if (interval) {
+                clearInterval(interval);
+                interval = null;
+                screen.style.backgroundColor = 'black';
+                status.innerHTML = "STOPPED<br>Tap to restart";
+                status.style.color = "red";
+            } else {
+                status.innerHTML = "TRANSMITTING<br>500ms/bit";
+                status.style.color = "green";
+                interval = setInterval(() => {
+                    isWhite = !isWhite;
+                    screen.style.backgroundColor = isWhite ? 'white' : 'black';
+                }, BIT_DURATION);
+            }
+        });
+    </script>
+</body>
+</html>
