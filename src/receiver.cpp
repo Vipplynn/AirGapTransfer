@@ -2,103 +2,123 @@
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <opencv2/videoio.hpp>
-#include <ostream>
 
 int main() {
     // ==========================================
     // STEP 1: INITIALIZATION
     // ==========================================
-    // Create a cv::VideoCapture object to access the webcam.
     cv::VideoCapture cap(0);
-    
-    // Check if the camera opened successfully.
-    if (cap.isOpened()){
-        std::cout << "capture is opened" << std::endl;
-    }
-    else{
-        std::cout << "Error, the camera did not open successfully" << std::endl;
+    if (!cap.isOpened()) {
+        std::cerr << "Error: Camera failed." << std::endl;
         return -1;
     }
 
-    std::cout << "Receiver started. Press 'ESC' to exit." << std::endl;
+    std::cout << "Receiver Ready. Waiting for Data (Start Bit)..." << std::endl;
 
-    // Variables to hold the image data
-    cv::Mat frame; // The raw color frame from the camera
-    cv::Mat gray;  // The frame converted to grayscale
+    cv::Mat frame, gray;
 
-    // Define timing constants
-    const int BIT_DURATION_MS = 500; // 500ms
-    const double THRESHOLD = 120.0;
+    // CONSTANTS
+    const int BIT_DURATION_MS = 500; 
+    const double THRESHOLD = 170.0; 
 
     // ==========================================
-    // STEP 2: SYNCHRONIZATION (WAIT FOR '1')
+    // OUTER LOOP: PROCESS MULTIPLE CHARACTERS
     // ==========================================
-    // Stay in this loop until we see the first flash of light.
-    while (true) {
-        cap >> frame;
-        if (frame.empty()) break;
+    // This loop allows us to receive one letter, print it, and immediately 
+    // go back to waiting for the next one.
+    while (true) {  
+        // --- STATE 1: IDLE (Wait for STABLE Rising Edge) ---
+        bool startDetected = false;
+        while (!startDetected) {
+            cap >> frame;
+            if (frame.empty()) break;
 
-        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-        cv::Scalar avgBrightness = cv::mean(gray);
-        double level = avgBrightness.val[0];
+            cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+            double level = cv::mean(gray).val[0];
+            cv::imshow("Receiver View", frame);
 
-        // Visual aid so you can aim the camera
-        cv::imshow("Receiver View", frame);
+            // 1. Initial Detection
+            if (level > THRESHOLD) {
+                // Potential signal detected. Now we stress-test it.
+                std::cout << "Signal detected... Verifying..." << std::endl;
+                
+                bool isReal = true;
+                
+                // 2. STABILITY CHECK LOOP
+                // Check 4 more times, waiting 50ms between each check.
+                // Total verification time = 200ms.
+                for(int k=0; k<4; k++) {
+                    cv::waitKey(50); // Wait 50ms
+                    
+                    cap >> frame;
+                    cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+                    double checkLevel = cv::mean(gray).val[0];
+                    
+                    // If it drops below threshold, it was just movement/noise.
+                    if (checkLevel <= THRESHOLD) {
+                        isReal = false;
+                        std::cout << "Fake signal (Noise) - Resetting." << std::endl;
+                        break; 
+                    }
+                }
 
-        // Check for the "Start Bit"
-        // If 'level' is greater than THRESHOLD, we have detected the start of transmission.
-        // Break this loop immediately.
-        if (level > THRESHOLD){
-            break;
-        }
-
-        // Allow exit while waiting
-        if (cv::waitKey(1) == 27) return 0;
-    }
-
-    std::cout << "\nSYNC DETECTED! Aligning to center of bit..." << std::endl;
-
-    // ==========================================
-    // STEP 3: ALIGNMENT
-    // ==========================================
-    // Detected the edge (Time = 0). We want to sample in the MIDDLE of the bit.
-    // Wait for half the bit duration.
-    cv::waitKey(BIT_DURATION_MS / 2);
-
-
-    // ==========================================
-    // STEP 4: SAMPLING LOOP (THE METRONOME)
-    // ==========================================
-    // Now we enter the main loop, but we read slowly (once per bit).
-    while (true) {
-        // 1. Capture
-        cap >> frame;
-        if (frame.empty()) break;
-
-        // 2. Process
-        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-        cv::Scalar avgBrightness = cv::mean(gray);
-        double level = avgBrightness.val[0];
-
-        // 3. Output Logic
-        // 'std::flush' to force the text to appear immediately without a newline
-        if (level <= THRESHOLD){
-            std::cout << "0" << std::flush;
-        }
-        else{
-            std::cout << "1" << std::flush;
+                // 3. If it survived the stress test, accept it.
+                if (isReal) {
+                    startDetected = true;
+                    std::cout << "Start Bit Confirmed!" << std::endl;
+                }
+            } 
+            else {
+                // If black, allow exit
+                if (cv::waitKey(1) == 27) return 0;
+            }
         }
         
-        // Display for debugging
-        cv::imshow("Receiver View", frame);
+        if (frame.empty()) break; 
 
-        // 4. TIMING (CRITICAL CHANGE)
-        // Instead of waitKey(1), we wait for the full bit duration.
-        // This keeps us synchronized with the sender.
+        // --- STATE 2: ALIGNMENT ---
+        // We verified for 200ms. 
+        // We want to be at 250ms (Center of Start Bit).
+        // So we only wait the remaining 50ms.
+        cv::waitKey(50); 
         
-        if (cv::waitKey(BIT_DURATION_MS) == 27){
-            break;
+        // Now jump to the center of Data Bit 0
+        cv::waitKey(BIT_DURATION_MS);
+
+        // --- STATE 3: READ 8 DATA BITS ---
+        unsigned char receivedChar = 0; // This variable will hold our byte
+
+        for (int i = 0; i < 8; i++) {
+            // A. Capture & Measure
+            cap >> frame;
+            cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+            double level = cv::mean(gray).val[0];
+            
+            // B. Decode Bit
+            int bit = (level > THRESHOLD) ? 1 : 0;
+            
+            // C. Build the Byte
+            // Update 'receivedChar' by shifting it left and adding the new bit.
+            receivedChar = (receivedChar << 1) | bit;
+            
+            // Visual Debug
+            std::cout << bit << std::flush;
+            cv::imshow("Receiver View", frame);
+            
+            // D. Wait for next bit
+            // TODO: Sleep for BIT_DURATION_MS
+            cv::waitKey(BIT_DURATION_MS);
         }
+
+        // --- STATE 4: PRINT CHARACTER ---
+        // We cast the unsigned char to a standard char to print the letter (e.g., 'A')
+        std::cout << " -> '" << (char)receivedChar << "'" << std::endl;
+
+
+        // --- STATE 5: COOLDOWN (Stop Bit) ---
+        // The sender transmits a '0' (Black) at the end to reset the line.
+        // Wait for BIT_DURATION_MS so we don't accidentally read the Stop Bit as data.
+        cv::waitKey(BIT_DURATION_MS);
     }
 
     return 0;

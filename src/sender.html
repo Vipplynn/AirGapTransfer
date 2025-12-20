@@ -1,42 +1,103 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Air Gap Sender</title>
+    <title>Air Gap Transmitter</title>
     <style>
-        body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; cursor: pointer; }
-        #screen { width: 100%; height: 100%; background-color: black; }
-        #status { position: absolute; color: grey; background: rgba(0,0,0,0.5); padding: 10px; pointer-events: none;}
+        body { margin: 0; display: flex; flex-direction: column; height: 100vh; font-family: monospace; background-color: #111; }
+        
+        /* SCREEN: Fills the available space */
+        #screen { flex-grow: 1; width: 100%; background-color: black; }
+        
+        /* CONTROLS: Stays at the bottom */
+        #controls { background: #222; padding: 20px; text-align: center; color: white; border-top: 2px solid #444; }
+        
+        /* INPUT: Allowed to hold long words now */
+        input { padding: 5px; font-size: 1.2rem; width: 150px; text-align: center;}
+        
+        button { padding: 10px 20px; font-size: 1rem; cursor: pointer; background-color: #007acc; color: white; border: none; border-radius: 4px;}
+        button:disabled { background-color: #555; }
+        #status { margin-top: 10px; color: #aaa; }
     </style>
 </head>
 <body>
     <div id="screen"></div>
-    <div id="status">Tap screen to start<br>2Hz (500ms)</div>
+    
+    <div id="controls">
+        <label>Message:</label>
+        <input type="text" id="charInput" value="HELLO">
+        <br><br>
+        <button id="btnSend">Transmit Message</button>
+        <div id="status">Ready</div>
+    </div>
 
     <script>
         const screen = document.getElementById('screen');
         const status = document.getElementById('status');
-        let isWhite = false;
-        let interval = null;
+        const btn = document.getElementById('btnSend');
+        const input = document.getElementById('charInput');
         
-        // 500ms per bit (Matches C++ Receiver)
-        const BIT_DURATION = 500; 
+        const BIT_MS = 500; // 500ms per bit
 
-        document.body.addEventListener('click', () => {
-            if (interval) {
-                clearInterval(interval);
-                interval = null;
-                screen.style.backgroundColor = 'black';
-                status.innerHTML = "STOPPED<br>Tap to restart";
-                status.style.color = "red";
-            } else {
-                status.innerHTML = "TRANSMITTING<br>500ms/bit";
-                status.style.color = "green";
-                interval = setInterval(() => {
-                    isWhite = !isWhite;
-                    screen.style.backgroundColor = isWhite ? 'white' : 'black';
-                }, BIT_DURATION);
+        function flash(isWhite) {
+            screen.style.backgroundColor = isWhite ? 'white' : 'black';
+        }
+
+        // Convert char to array of 0s and 1s (LSB first)
+        function getBits(char) {
+            const code = char.charCodeAt(0);
+            let bits = [];
+            
+            // 1. START BIT (Always 1/White for Sync)
+            bits.push(1); 
+
+            // 2. DATA BITS (8 bits)
+            for (let i = 0; i < 8; i++) {
+                // Extract bit: (code >> i) & 1
+                bits.push((code >> (7-i)) & 1); // MSB First
             }
-        });
+
+            // 3. STOP BIT (Always 0/Black to reset)
+            bits.push(0); 
+            
+            return bits;
+        }
+
+        async function transmit() {
+            const text = input.value || 'A';
+            
+            btn.disabled = true;
+            status.innerText = `Transmitting sequence...`;
+
+            // Reset to Black first
+            flash(false);
+            await new Promise(r => setTimeout(r, 1000));
+
+            // LOOP: Send every character in the box
+            for (let i = 0; i < text.length; i++) {
+                const char = text[i];
+                const bits = getBits(char);
+
+                status.innerText = `Sending '${char}' (${i+1}/${text.length})`;
+                
+                // Flash the bits for this letter
+                for (let bit of bits) {
+                    flash(bit === 1);
+                    await new Promise(r => setTimeout(r, BIT_MS));
+                }
+                
+                // GAP: Pause briefly between letters (Black)
+                // This helps the receiver finish processing before the next start bit comes
+                flash(false);
+                await new Promise(r => setTimeout(r, BIT_MS)); 
+            }
+
+            // Done
+            flash(false);
+            status.innerText = "Done";
+            btn.disabled = false;
+        }
+
+        btn.addEventListener('click', transmit);
     </script>
 </body>
 </html>
