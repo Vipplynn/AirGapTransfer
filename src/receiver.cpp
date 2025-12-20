@@ -33,7 +33,7 @@ int main() {
     // ==========================================
     // STEP 2: SYNCHRONIZATION (WAIT FOR '1')
     // ==========================================
-    // We stay in this loop until we see the first flash of light.
+    // Stay in this loop until we see the first flash of light.
     while (true) {
         cap >> frame;
         if (frame.empty()) break;
@@ -45,11 +45,9 @@ int main() {
         // Visual aid so you can aim the camera
         cv::imshow("Receiver View", frame);
 
-        // TODO: Check for the "Start Bit" (Rising Edge)
+        // Check for the "Start Bit"
         // If 'level' is greater than THRESHOLD, we have detected the start of transmission.
         // Break this loop immediately.
-        
-        // ... if (level > THRESHOLD) break; ...
         if (level > THRESHOLD){
             break;
         }
@@ -63,9 +61,8 @@ int main() {
     // ==========================================
     // STEP 3: ALIGNMENT
     // ==========================================
-    // We just detected the edge (Time = 0). We want to sample in the MIDDLE of the bit.
-    // TODO: Wait for half the bit duration.
-    // Hint: cv::waitKey(BIT_DURATION_MS / 2);
+    // Detected the edge (Time = 0). We want to sample in the MIDDLE of the bit.
+    // Wait for half the bit duration.
     cv::waitKey(BIT_DURATION_MS / 2);
 
 
@@ -84,7 +81,7 @@ int main() {
         double level = avgBrightness.val[0];
 
         // 3. Output Logic
-        // We use 'std::flush' to force the text to appear immediately without a newline
+        // 'std::flush' to force the text to appear immediately without a newline
         if (level <= THRESHOLD){
             std::cout << "0" << std::flush;
         }
@@ -98,10 +95,7 @@ int main() {
         // 4. TIMING (CRITICAL CHANGE)
         // Instead of waitKey(1), we wait for the full bit duration.
         // This keeps us synchronized with the sender.
-        // TODO: Wait for BIT_DURATION_MS.
         
-        // if (cv::waitKey(...) == 27) break;
-
         if (cv::waitKey(BIT_DURATION_MS) == 27){
             break;
         }

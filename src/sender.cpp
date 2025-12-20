@@ -12,19 +12,17 @@ int main() {
     int fps = 30;             // Frames per second for the display loop
     int msPerFrame = 1000 / fps;
     
-    // TODO: Define the duration of one bit in milliseconds. 
+    // Define the duration of one bit in milliseconds. 
     // Start with 500ms (2 bits per second).
     int bitDurationMs = 500; 
 
     // ==========================================
     // SETUP
     // ==========================================
-    // TODO: Create a black image (Mat) to act as the screen.
-    // Hint: cv::Mat::zeros(400, 400, CV_8UC1);
+    // Create a black image (Mat) to act as the screen.
     cv::Mat blackImg = cv::Mat::zeros(400, 400, CV_8UC1);
     
-    // TODO: Create a white image.
-    // Hint: Create a Mat of same size, set to Scalar(255).
+    // Create a white image.
     cv::Mat whiteImg(400,400, CV_8UC1,cv::Scalar(255));
     
     std::string windowName = "Sender Screen";
@@ -55,8 +53,7 @@ int main() {
         // ==========================================
         // DISPLAY
         // ==========================================
-        // TODO: Show either the White or Black image based on 'isWhite'.
-        // Hint: cv::imshow(windowName, isWhite ? whiteImg : blackImg);
+        // Show either the White or Black image based on 'isWhite'.
         cv::imshow(windowName, isWhite ? whiteImg : blackImg);
         // ==========================================
         // INPUT
