@@ -33,7 +33,7 @@ This project follows a strict "first principles" learning approach:
     - [X] Implement brightness thresholding logic
     - [XS] Calibrate "Black" vs "White" levels
 - [X] **Lab 2: Optical Clocking** (Fixed bit periods & mid-symbol sampling)
-- [ ] **Lab 3: Spatial Multiplexing** (Grid-based transmission)
+- [X] **Lab 3: Spatial Multiplexing** (Grid-based transmission)
 
 ### Phase 2: Data Link Layer (Reliability)
 - [ ] **Lab 4: Framing** (Preamble + Header + Payload)

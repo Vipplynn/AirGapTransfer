@@ -1,125 +1,214 @@
 #include <opencv2/highgui.hpp>
 #include <opencv2/opencv.hpp>
 #include <iostream>
-#include <opencv2/videoio.hpp>
+#include <vector>
+#include <algorithm>
+
+using namespace cv;
+using namespace std;
+
+// HELPERS
+bool comparePoints(Point a, Point b) { return a.y < b.y; }
+bool compareContourAreas(const vector<Point>& a, const vector<Point>& b) { return contourArea(a) > contourArea(b); }
+bool isInside(Point p, int width, int height) { return (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height); }
+
+// TUNING VARIABLES
+int THRESH_VAL = 180;
+int SAMPLE_SIZE = 14;
+int CLOCK_THRESHOLD = 128;
 
 int main() {
-    // ==========================================
-    // STEP 1: INITIALIZATION
-    // ==========================================
-    cv::VideoCapture cap(0);
-    if (!cap.isOpened()) {
-        std::cerr << "Error: Camera failed." << std::endl;
-        return -1;
-    }
+    cout << "=== AUTO-TRACKING OPTICAL RECEIVER ===" << endl;
+    cout << "Point camera at sender, adjust Threshold slider until anchors lock" << endl;
+    cout << "Press 'R' to reset | W/S to adjust grid | ESC to quit" << endl;
+    
+    VideoCapture cap(0);
+    if (!cap.isOpened()) return -1;
 
-    std::cout << "Receiver Ready. Waiting for Data (Start Bit)..." << std::endl;
+    namedWindow("Controls", WINDOW_AUTOSIZE);
+    createTrackbar("Threshold", "Controls", &THRESH_VAL, 255);
+    createTrackbar("Sample Size", "Controls", &SAMPLE_SIZE, 30);
+    createTrackbar("Clock Thresh", "Controls", &CLOCK_THRESHOLD, 255);
 
-    cv::Mat frame, gray;
+    Mat frame, gray, binary;
+    
+    // STATE
+    int bitMap[] = {0, 1, 2, 3, 5, 6, 7, 8};
+    double gridDivisor = 5.5; 
+    vector<Point> frozenGrid;
+    
+    // CLOCK STATE
+    bool clockWasLow = true;
+    int charCount = 0;
+    double lastReadTime = -10000.0;
+    const int MIN_READ_INTERVAL = 400;
 
-    // CONSTANTS
-    const int BIT_DURATION_MS = 500; 
-    const double THRESHOLD = 170.0; 
+    while (true) {
+        cap >> frame;
+        if (frame.empty()) continue;
+        int width = frame.cols; 
+        int height = frame.rows;
+        double now = (double)getTickCount() / getTickFrequency() * 1000.0;
 
-    // ==========================================
-    // OUTER LOOP: PROCESS MULTIPLE CHARACTERS
-    // ==========================================
-    // This loop allows us to receive one letter, print it, and immediately 
-    // go back to waiting for the next one.
-    while (true) {  
-        // --- STATE 1: IDLE (Wait for STABLE Rising Edge) ---
-        bool startDetected = false;
-        while (!startDetected) {
-            cap >> frame;
-            if (frame.empty()) break;
+        // CONTROLS
+        char key = (char)waitKey(1);
+        if (key == 27) break;
+        if (key == 'w' || key == 'W') gridDivisor -= 0.1; 
+        if (key == 's' || key == 'S') gridDivisor += 0.1; 
+        if (key == 'r' || key == 'R') {
+            clockWasLow = true;
+            charCount = 0;
+            lastReadTime = -10000.0;
+            cout << "\n[RESET]\n" << flush;
+        }
 
-            cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-            double level = cv::mean(gray).val[0];
-            cv::imshow("Receiver View", frame);
+        // IMAGE PROC
+        cvtColor(frame, gray, COLOR_BGR2GRAY);
+        threshold(gray, binary, THRESH_VAL, 255, THRESH_BINARY);
 
-            // 1. Initial Detection
-            if (level > THRESHOLD) {
-                // Potential signal detected. Now we stress-test it.
-                std::cout << "Signal detected... Verifying..." << std::endl;
+        // AUTO-TRACKING GRID DETECTION
+        vector<Point> currentGrid;
+        vector<vector<Point>> contours;
+        findContours(binary, contours, RETR_EXTERNAL, CHAIN_APPROX_SIMPLE);
+        sort(contours.begin(), contours.end(), compareContourAreas);
+
+        vector<Point> anchors;
+        int maxCheck = min((int)contours.size(), 10);
+        
+        for (int i = 0; i < maxCheck; i++) {
+            double area = contourArea(contours[i]);
+            
+            if (area > 500 && area < 50000) {
+                vector<Point> approx;
+                approxPolyDP(contours[i], approx, 0.04 * arcLength(contours[i], true), true);
                 
-                bool isReal = true;
-                
-                // 2. STABILITY CHECK LOOP
-                // Check 4 more times, waiting 50ms between each check.
-                // Total verification time = 200ms.
-                for(int k=0; k<4; k++) {
-                    cv::waitKey(50); // Wait 50ms
-                    
-                    cap >> frame;
-                    cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-                    double checkLevel = cv::mean(gray).val[0];
-                    
-                    // If it drops below threshold, it was just movement/noise.
-                    if (checkLevel <= THRESHOLD) {
-                        isReal = false;
-                        std::cout << "Fake signal (Noise) - Resetting." << std::endl;
-                        break; 
+                if (approx.size() == 4 && isContourConvex(approx)) {
+                    Moments m = moments(contours[i]);
+                    if (m.m00 != 0) {
+                        Point center(m.m10/m.m00, m.m01/m.m00);
+                        anchors.push_back(center);
+                        
+                        // Draw purple dot on detected anchor
+                        circle(frame, center, 5, Scalar(255,0,255), -1);
+                        putText(frame, to_string((int)area), center + Point(10,10), 
+                               FONT_HERSHEY_PLAIN, 0.8, Scalar(255,0,255), 1);
                     }
                 }
-
-                // 3. If it survived the stress test, accept it.
-                if (isReal) {
-                    startDetected = true;
-                    std::cout << "Start Bit Confirmed!" << std::endl;
-                }
-            } 
-            else {
-                // If black, allow exit
-                if (cv::waitKey(1) == 27) return 0;
             }
-        }
-        
-        if (frame.empty()) break; 
-
-        // --- STATE 2: ALIGNMENT ---
-        // We verified for 200ms. 
-        // We want to be at 250ms (Center of Start Bit).
-        // So we only wait the remaining 50ms.
-        cv::waitKey(50); 
-        
-        // Now jump to the center of Data Bit 0
-        cv::waitKey(BIT_DURATION_MS);
-
-        // --- STATE 3: READ 8 DATA BITS ---
-        unsigned char receivedChar = 0; // This variable will hold our byte
-
-        for (int i = 0; i < 8; i++) {
-            // A. Capture & Measure
-            cap >> frame;
-            cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-            double level = cv::mean(gray).val[0];
-            
-            // B. Decode Bit
-            int bit = (level > THRESHOLD) ? 1 : 0;
-            
-            // C. Build the Byte
-            // Update 'receivedChar' by shifting it left and adding the new bit.
-            receivedChar = (receivedChar << 1) | bit;
-            
-            // Visual Debug
-            std::cout << bit << std::flush;
-            cv::imshow("Receiver View", frame);
-            
-            // D. Wait for next bit
-            // TODO: Sleep for BIT_DURATION_MS
-            cv::waitKey(BIT_DURATION_MS);
+            if (anchors.size() >= 2) break;
         }
 
-        // --- STATE 4: PRINT CHARACTER ---
-        // We cast the unsigned char to a standard char to print the letter (e.g., 'A')
-        std::cout << " -> '" << (char)receivedChar << "'" << std::endl;
+        // GRID GENERATION
+        if (anchors.size() >= 2) {
+            sort(anchors.begin(), anchors.end(), comparePoints);
+            Point top = anchors.front(); 
+            Point bot = anchors.back();
+            
+            // Draw tracking indicators
+            line(frame, top, bot, Scalar(0, 255, 0), 2);
+            circle(frame, top, 8, Scalar(0,255,0), 2);
+            circle(frame, bot, 8, Scalar(0,255,0), 2);
+            
+            Point center = (top + bot) / 2;
+            double dist = norm(bot - top);
+            double step = dist / gridDivisor; 
 
+            for(int row=-1; row<=1; row++) {
+                for(int col=-1; col<=1; col++) {
+                    currentGrid.push_back(Point(center.x + (col * step), center.y + (row * step)));
+                }
+            }
+            
+            frozenGrid = currentGrid;
+            putText(frame, "TRACKING - " + to_string(anchors.size()) + " anchors", 
+                   Point(20, 30), FONT_HERSHEY_SIMPLEX, 0.7, Scalar(0,255,0), 2);
+                   
+        } else if (!frozenGrid.empty()) {
+            currentGrid = frozenGrid;
+            putText(frame, "USING BACKUP GRID", Point(20, 30), FONT_HERSHEY_SIMPLEX, 0.7, Scalar(0,165,255), 2);
+        } else {
+            string searchMsg = "SEARCHING... (Found " + to_string(anchors.size()) + " anchors - need 2)";
+            putText(frame, searchMsg, Point(20, 30), FONT_HERSHEY_SIMPLEX, 0.6, Scalar(0,0,255), 2);
+            putText(frame, "Adjust Threshold slider!", Point(20, 60), FONT_HERSHEY_SIMPLEX, 0.6, Scalar(0,0,255), 2);
+        }
 
-        // --- STATE 5: COOLDOWN (Stop Bit) ---
-        // The sender transmits a '0' (Black) at the end to reset the line.
-        // Wait for BIT_DURATION_MS so we don't accidentally read the Stop Bit as data.
-        cv::waitKey(BIT_DURATION_MS);
+        // DECODING
+        if (!currentGrid.empty()) {
+            
+            // READ CLOCK
+            double clockAvg = 0;
+            if (isInside(currentGrid[4], width, height)) {
+                Rect roi(currentGrid[4].x - SAMPLE_SIZE/2, currentGrid[4].y - SAMPLE_SIZE/2, SAMPLE_SIZE, SAMPLE_SIZE);
+                roi = roi & Rect(0, 0, width, height);
+                clockAvg = mean(binary(roi))[0];
+            }
+
+            bool clockIsHigh = (clockAvg > CLOCK_THRESHOLD);
+            double timeSinceLastRead = (now - lastReadTime);
+            bool canRead = (timeSinceLastRead >= MIN_READ_INTERVAL);
+            bool risingEdge = clockWasLow && clockIsHigh && canRead;
+            
+            // READ ON RISING EDGE
+            if (risingEdge) {
+                lastReadTime = now;
+                int currentByte = 0;
+                
+                for (int b = 0; b < 8; b++) {
+                    int idx = bitMap[b];
+                    Point p = currentGrid[idx];
+
+                    if (isInside(p, width, height)) {
+                        Rect roi(p.x - SAMPLE_SIZE/2, p.y - SAMPLE_SIZE/2, SAMPLE_SIZE, SAMPLE_SIZE);
+                        roi = roi & Rect(0, 0, width, height);
+                        
+                        double val = mean(binary(roi))[0];
+                        int bit = (val > 128) ? 1 : 0; 
+                        currentByte |= (bit << b);
+                        
+                        if(bit) rectangle(frame, roi, Scalar(0,255,0), 2);
+                    }
+                }
+                
+                charCount++;
+                if (currentByte >= 32 && currentByte <= 126) {
+                    cout << (char)currentByte << flush;
+                }
+                // Silently ignore non-printable characters (no more hex output)
+                
+                clockWasLow = false;
+            }
+            else if (!clockIsHigh) {
+                clockWasLow = true;
+            }
+
+            // VISUAL DEBUG
+            for(int i=0; i<9; i++) {
+                if (isInside(currentGrid[i], width, height)) {
+                    Rect roi(currentGrid[i].x - SAMPLE_SIZE/2, currentGrid[i].y - SAMPLE_SIZE/2, SAMPLE_SIZE, SAMPLE_SIZE);
+                    roi = roi & Rect(0, 0, width, height);
+                    
+                    double val = mean(binary(roi))[0];
+                    Scalar color;
+                    if (i == 4) {
+                        color = clockIsHigh ? Scalar(0,255,255) : Scalar(128,0,128);
+                        rectangle(frame, roi, color, 3);
+                    } else {
+                        color = (val > 128) ? Scalar(0,255,0) : Scalar(100,100,100);
+                        rectangle(frame, roi, color, 1);
+                    }
+                }
+            }
+            
+            // STATUS
+            string clockText = "CLK:" + to_string((int)clockAvg) + (clockIsHigh ? " [HIGH]" : " [LOW]");
+            putText(frame, clockText, Point(20, 90), FONT_HERSHEY_SIMPLEX, 0.5, Scalar(0,255,255), 2);
+            putText(frame, "Chars: " + to_string(charCount), Point(20, 115), FONT_HERSHEY_SIMPLEX, 0.5, Scalar(0,255,255), 2);
+        }
+
+        imshow("Receiver", frame);
+        imshow("Binary View", binary);
     }
-
+    
+    cout << "\n\nTotal characters: " << charCount << endl;
     return 0;
 }
