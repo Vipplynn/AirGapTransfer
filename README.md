@@ -41,4 +41,4 @@ This project follows a strict "first principles" learning approach:
 - [X] **Lab 6: Audio Control Channel** (ACK/NACK tones)
 
 ### Phase 3: Application Layer
-- [ ] **Lab 7: The File Transfer** (Chunking & Reassembly)
+- [X] **Lab 7: The File Transfer** (Chunking & Reassembly)

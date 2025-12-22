@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Optical Sender (Lab 6: ARQ)</title>
+    <title>Optical Sender (Fixed Speed)</title>
     <style>
         body { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; font-family: monospace; color: #0f0; overflow: hidden; }
         .anchor { width: 100px; height: 100px; background: white; border: 5px solid #333; margin: 20px; }
@@ -28,8 +28,10 @@
         <div id="status" class="status-box">Status: Idle</div>
         <div id="mic-status" class="status-box" style="color: #888">Mic: OFF</div>
         
-        <input type="text" id="msg" value="HELLO" style="font-size:1.5rem; text-align:center; padding:10px; border:2px solid #0f0; background:#000; color:#0f0;">
-        
+        <div class="status-box">
+            <input type="file" id="fileInput">
+            <div id="file-status" style="margin-top:5px; font-size: 0.8rem; color: #888">No file selected</div>
+        </div>
         <button onclick="toggleAlign()" class="secondary">1. ALIGN GRID</button>
         <button onclick="setupAudio()" class="secondary">2. ENABLE MIC</button>
         <button id="btn" onclick="startSequence()">3. SEND WITH ARQ</button>
@@ -42,14 +44,13 @@
         const status = document.getElementById('status');
         const micStatus = document.getElementById('mic-status');
         
-        // --- TUNING KNOBS ---
-        const TARGET_FREQ = 1000;    // Must match C++ Beep
+        // --- RELIABLE SETTINGS ---
+        const TARGET_FREQ = 1000;    
         const THRESHOLD = 50;        
-        // --------------------
 
-        const SYMBOL_PERIOD = 500;   
-        const SETUP_TIME = 100;      
-        const CLOCK_HIGH_TIME = 200; 
+        const SYMBOL_PERIOD = 400;
+        const SETUP_TIME = 50;      
+        const CLOCK_HIGH_TIME = 180; 
         const bitMap = [0, 1, 2, 3, 5, 6, 7, 8];
         let alignMode = false;
         
@@ -69,47 +70,35 @@
                 analyser = audioCtx.createAnalyser();
                 microphone = audioCtx.createMediaStreamSource(stream);
                 microphone.connect(analyser);
-                
                 analyser.fftSize = 2048;
                 micEnabled = true;
-                
-                // START DEBUG LOOP
                 visualizeAudio();
-                
             } catch (e) {
                 console.error("Mic Error:", e);
                 alert("Microphone access denied!");
             }
         }
 
-        // --- NEW DEBUGGER FUNCTION ---
         function visualizeAudio() {
             if (!analyser) return;
-            
             const bufferLength = analyser.frequencyBinCount;
             const dataArray = new Uint8Array(bufferLength);
             analyser.getByteFrequencyData(dataArray);
 
             const targetIndex = Math.floor(TARGET_FREQ * analyser.fftSize / audioCtx.sampleRate);
-            
-            // Look at a slightly wider window (Target +/- 3 bins)
             let energy = 0;
             for (let i = targetIndex - 3; i <= targetIndex + 3; i++) {
                 if (dataArray[i]) energy += dataArray[i];
             }
             
-            // VISUAL FEEDBACK
-            // Show us the raw number so we can tune THRESHOLD
             micStatus.innerText = `Energy at ${TARGET_FREQ}Hz: ${energy}`;
-            
             if (energy > THRESHOLD) {
-                micStatus.style.color = "#0f0"; // GREEN = HEARD IT
+                micStatus.style.color = "#0f0"; 
                 micStatus.style.border = "2px solid #0f0";
             } else {
-                micStatus.style.color = "#888"; // GREY = SILENCE
+                micStatus.style.color = "#888"; 
                 micStatus.style.border = "1px solid #555";
             }
-
             requestAnimationFrame(visualizeAudio);
         }
 
@@ -123,45 +112,59 @@
         }
 
         async function transmit() {
-            const text = document.getElementById('msg').value;
-            let ackReceived = false;
-            let attempt = 1;
+            const fileInput = document.getElementById('fileInput');
+            if (!fileInput.files.length) { alert("Please select a file first!"); return; }
             
-            while (!ackReceived) {
-                status.innerText = `Attempt #${attempt}...`;
-                status.style.color = "#0f0";
+            const file = fileInput.files[0];
+            const arrayBuffer = await file.arrayBuffer();
+            const allBytes = new Uint8Array(arrayBuffer); 
+            
+            console.log(`Starting Transmission. Size: ${allBytes.length} bytes`);
+            
+            const CHUNK_SIZE = 200; 
+            let seqNum = 0;         
+
+            for (let offset = 0; offset < allBytes.length; offset += CHUNK_SIZE) {
+                const chunk = allBytes.slice(offset, offset + CHUNK_SIZE);
+                let ackReceived = false;
                 
-                await sendPacket(text);
-                
-                status.innerText = `Listening...`;
-                status.style.color = "yellow";
-                
-                const heardAck = await listenForAck(2000); 
-                
-                if (heardAck) {
-                    status.innerText = "ACK RECEIVED!";
+                while (!ackReceived) {
+                    const percent = Math.round((offset / allBytes.length) * 100);
+                    status.innerText = `Sending: ${percent}% (Seq: ${seqNum})`;
                     status.style.color = "#0f0";
-                    document.body.style.background = "#003300";
-                    await delay(500);
-                    document.body.style.background = "#000";
-                    ackReceived = true;
-                } else {
-                    status.innerText = "TIMEOUT. Retrying...";
-                    status.style.color = "red";
-                    document.body.style.background = "#330000"; 
-                    await delay(500);
-                    document.body.style.background = "#000";
-                    attempt++;
-                    await delay(1000);
+
+                    await sendPacket(chunk, seqNum);
+                    
+                    status.innerText += " ... Listening";
+                    status.style.color = "yellow";
+                    
+                    // Original reliable timeout (2 seconds)
+                    if (await listenForAck(2000)) {
+                        ackReceived = true; 
+                        document.body.style.background = "#003300";
+                        await delay(200);
+                        document.body.style.background = "#000";
+                    } else {
+                        console.log("Timeout on Seq " + seqNum + ", retrying...");
+                        status.innerText = "TIMEOUT - RETRYING";
+                        status.style.color = "red";
+                        document.body.style.background = "#330000"; 
+                        await delay(500);
+                        document.body.style.background = "#000";
+                    }
                 }
+                seqNum = (seqNum + 1) % 256; 
             }
+
+            status.innerText = "Sending EOF...";
+            await sendPacket(new Uint8Array(0), seqNum);
+            status.innerText = "DONE! File Sent.";
+            status.style.color = "#0f0";
         }
 
-        async function sendPacket(text) {
-            const len = text.length;
-            let dataBytes = [];
-            for (let i = 0; i < len; i++) dataBytes.push(text.charCodeAt(i));
-            const crcValue = calculateCRC8(dataBytes);
+        async function sendPacket(chunkBytes, seqNum) {
+            const len = chunkBytes.length;
+            const crcValue = calculateCRC8(chunkBytes); 
 
             cells.forEach(c => c.classList.add('active')); 
             await delay(300);
@@ -169,8 +172,9 @@
             await delay(500);
 
             await sendByte(0xAA);      
+            await sendByte(seqNum); 
             await sendByte(len);       
-            for (let i = 0; i < len; i++) await sendByte(dataBytes[i]); 
+            for (let i = 0; i < len; i++) await sendByte(chunkBytes[i]); 
             await sendByte(crcValue);  
             
             cells.forEach(c => c.classList.remove('active'));
@@ -214,18 +218,14 @@
                         resolve(false); 
                         return;
                     }
-                    
                     const bufferLength = analyser.frequencyBinCount;
                     const dataArray = new Uint8Array(bufferLength);
                     analyser.getByteFrequencyData(dataArray);
-
                     const targetIndex = Math.floor(TARGET_FREQ * analyser.fftSize / audioCtx.sampleRate);
                     let energy = 0;
-                    // Check wider window
                     for (let i = targetIndex - 3; i <= targetIndex + 3; i++) {
                         if (dataArray[i]) energy += dataArray[i];
                     }
-                    
                     if (energy > THRESHOLD) { 
                         clearInterval(checkInterval);
                         resolve(true); 
