@@ -38,7 +38,7 @@ This project follows a strict "first principles" learning approach:
 ### Phase 2: Data Link Layer (Reliability)
 - [X] **Lab 4: Framing** (Preamble + Header + Payload)
 - [X] **Lab 5: Error Detection** (CRC Implementation)
-- [ ] **Lab 6: Audio Control Channel** (ACK/NACK tones)
+- [X] **Lab 6: Audio Control Channel** (ACK/NACK tones)
 
 ### Phase 3: Application Layer
 - [ ] **Lab 7: The File Transfer** (Chunking & Reassembly)

@@ -1,6 +1,9 @@
+#define NOMINMAX // Stop windows from redefining min() and max()
+#include <windows.h>
 #include <opencv2/highgui.hpp>
 #include <opencv2/opencv.hpp>
 #include <iostream>
+#include <utilapiset.h>
 #include <vector>
 #include <algorithm>
 
@@ -214,9 +217,12 @@ int main() {
 
                     if (receivedCRC == calculatedCRC) {
                         cout << "\n[RECV] VALID PACKET: " << buffer << "\n" << endl;
+                        Beep(1000, 500); // 1000Hz for 500ms
                     } else {
                         cout << "\n[ERR] CRC MISMATCH! (Recv: " << (int)receivedCRC 
                              << ", Calc: " << (int)calculatedCRC << ") - Discarding.\n" << endl;
+                        // Low Pitch Beep (packet failed)
+                        Beep(500, 300); // 500Hz for 300ms
                     }
                     currentState = IDLE;
                 }

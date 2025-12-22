@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Framed Optical Sender (Lab 4)</title>
+    <title>Optical Sender (Lab 6: ARQ)</title>
     <style>
         body { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; font-family: monospace; color: #0f0; overflow: hidden; }
         .anchor { width: 100px; height: 100px; background: white; border: 5px solid #333; margin: 20px; }
@@ -12,6 +12,7 @@
         button { font-size: 1.5rem; padding: 15px; cursor: pointer; background: #007acc; color: white; border: none; border-radius: 5px; font-weight: bold; width: 320px; }
         button.secondary { background: #444; }
         button:disabled { background: #333; color: #888; }
+        .status-box { font-size: 1.2rem; padding: 10px; border: 1px solid #555; width: 300px; }
     </style>
 </head>
 <body>
@@ -24,10 +25,14 @@
     <div id="bottom-anchor" class="anchor"></div>
     
     <div id="controls">
-        <div id="status">Ready</div>
-        <input type="text" id="msg" value="HELLO WORLD" style="font-size:1.5rem; text-align:center; padding:10px; border:2px solid #0f0; background:#000; color:#0f0;">
+        <div id="status" class="status-box">Status: Idle</div>
+        <div id="mic-status" class="status-box" style="color: #888">Mic: OFF</div>
+        
+        <input type="text" id="msg" value="HELLO" style="font-size:1.5rem; text-align:center; padding:10px; border:2px solid #0f0; background:#000; color:#0f0;">
+        
         <button onclick="toggleAlign()" class="secondary">1. ALIGN GRID</button>
-        <button id="btn" onclick="startSequence()">2. SEND PACKET</button>
+        <button onclick="setupAudio()" class="secondary">2. ENABLE MIC</button>
+        <button id="btn" onclick="startSequence()">3. SEND WITH ARQ</button>
     </div>
 
     <script>
@@ -35,14 +40,21 @@
         for(let i=0; i<9; i++) cells.push(document.getElementById('c'+i));
         const btn = document.getElementById('btn');
         const status = document.getElementById('status');
+        const micStatus = document.getElementById('mic-status');
         
-        // TIMING CONFIG
+        // --- TUNING KNOBS ---
+        const TARGET_FREQ = 1000;    // Must match C++ Beep
+        const THRESHOLD = 50;        
+        // --------------------
+
         const SYMBOL_PERIOD = 500;   
         const SETUP_TIME = 100;      
         const CLOCK_HIGH_TIME = 200; 
-        
         const bitMap = [0, 1, 2, 3, 5, 6, 7, 8];
         let alignMode = false;
+        
+        let audioCtx, analyser, microphone;
+        let micEnabled = false;
 
         function toggleAlign() {
             alignMode = !alignMode;
@@ -50,99 +62,178 @@
             else cells.forEach(c => c.classList.remove('active'));
         }
 
+        async function setupAudio() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioCtx.createAnalyser();
+                microphone = audioCtx.createMediaStreamSource(stream);
+                microphone.connect(analyser);
+                
+                analyser.fftSize = 2048;
+                micEnabled = true;
+                
+                // START DEBUG LOOP
+                visualizeAudio();
+                
+            } catch (e) {
+                console.error("Mic Error:", e);
+                alert("Microphone access denied!");
+            }
+        }
+
+        // --- NEW DEBUGGER FUNCTION ---
+        function visualizeAudio() {
+            if (!analyser) return;
+            
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            analyser.getByteFrequencyData(dataArray);
+
+            const targetIndex = Math.floor(TARGET_FREQ * analyser.fftSize / audioCtx.sampleRate);
+            
+            // Look at a slightly wider window (Target +/- 3 bins)
+            let energy = 0;
+            for (let i = targetIndex - 3; i <= targetIndex + 3; i++) {
+                if (dataArray[i]) energy += dataArray[i];
+            }
+            
+            // VISUAL FEEDBACK
+            // Show us the raw number so we can tune THRESHOLD
+            micStatus.innerText = `Energy at ${TARGET_FREQ}Hz: ${energy}`;
+            
+            if (energy > THRESHOLD) {
+                micStatus.style.color = "#0f0"; // GREEN = HEARD IT
+                micStatus.style.border = "2px solid #0f0";
+            } else {
+                micStatus.style.color = "#888"; // GREY = SILENCE
+                micStatus.style.border = "1px solid #555";
+            }
+
+            requestAnimationFrame(visualizeAudio);
+        }
+
         async function startSequence() {
+            if (!micEnabled) { alert("Enable Mic First!"); return; }
             if(alignMode) toggleAlign(); 
             btn.disabled = true;
-            status.innerText = "Stabilizing...";
-            await delay(1000); 
-            status.innerText = "Transmitting Packet...";
             await transmit();
-            status.innerText = "Done";
+            status.innerText = "Transmission Complete";
             btn.disabled = false;
         }
 
         async function transmit() {
             const text = document.getElementById('msg').value;
-            const len = text.length;
-
-            if (len > 255) {
-                alert("Message too long! Max 255 chars.");
-                return;
-            }
+            let ackReceived = false;
+            let attempt = 1;
             
-            // PREPARE DATA FOR CRC
-            let dataBytes = [];
-            for (let i = 0; i < len; i++) {
-                dataBytes.push(text.charCodeAt(i));
+            while (!ackReceived) {
+                status.innerText = `Attempt #${attempt}...`;
+                status.style.color = "#0f0";
+                
+                await sendPacket(text);
+                
+                status.innerText = `Listening...`;
+                status.style.color = "yellow";
+                
+                const heardAck = await listenForAck(2000); 
+                
+                if (heardAck) {
+                    status.innerText = "ACK RECEIVED!";
+                    status.style.color = "#0f0";
+                    document.body.style.background = "#003300";
+                    await delay(500);
+                    document.body.style.background = "#000";
+                    ackReceived = true;
+                } else {
+                    status.innerText = "TIMEOUT. Retrying...";
+                    status.style.color = "red";
+                    document.body.style.background = "#330000"; 
+                    await delay(500);
+                    document.body.style.background = "#000";
+                    attempt++;
+                    await delay(1000);
+                }
             }
+        }
+
+        async function sendPacket(text) {
+            const len = text.length;
+            let dataBytes = [];
+            for (let i = 0; i < len; i++) dataBytes.push(text.charCodeAt(i));
             const crcValue = calculateCRC8(dataBytes);
 
-            // === PROTOCOL START ===
-            
-            // 1. Send Header (0xAA)
-            // This wakes up the receiver state machine
-            await sendByte(0xAA);
+            cells.forEach(c => c.classList.add('active')); 
+            await delay(300);
+            cells.forEach(c => c.classList.remove('active')); 
+            await delay(500);
 
-            // 2. Send Length Byte
-            // Tells receiver how many chars to expect
-            await sendByte(len);
-
-            // 3. Send Payload
-            for (let i = 0; i < len; i++) {
-                await sendByte(text.charCodeAt(i));
-            }
+            await sendByte(0xAA);      
+            await sendByte(len);       
+            for (let i = 0; i < len; i++) await sendByte(dataBytes[i]); 
+            await sendByte(crcValue);  
             
-            await sendByte(crcValue);
-            // === PROTOCOL END ===
-            
-            // Cleanup
             cells.forEach(c => c.classList.remove('active'));
         }
 
-        // Helper to send a single byte
+        function calculateCRC8(dataBytes) {
+            let crc = 0;
+            for (let i = 0; i < dataBytes.length; i++) {
+                crc ^= dataBytes[i];
+                for (let j = 0; j < 8; j++) {
+                    if (crc & 0x80) crc = (crc << 1) ^ 0x07;
+                    else crc <<= 1;
+                }
+                crc &= 0xFF; 
+            }
+            return crc;
+        }
+
         async function sendByte(val) {
-            // PHASE 1: Clock LOW, set data bits
-            cells[4].classList.remove('active'); // Clock LOW
+            cells[4].classList.remove('active'); 
             await delay(50);
-            
             for (let b = 0; b < 8; b++) {
                 const bit = (val >> b) & 1;
                 const cellIndex = bitMap[b];
                 if (bit) cells[cellIndex].classList.add('active');
                 else cells[cellIndex].classList.remove('active');
             }
-            
-            // PHASE 2: Wait for data to settle
             await delay(SETUP_TIME);
-            
-            // PHASE 3: Clock HIGH (signal "read now!")
-            cells[4].classList.add('active');
-            
-            // PHASE 4: Hold clock high
+            cells[4].classList.add('active'); 
             await delay(CLOCK_HIGH_TIME);
-            
-            // PHASE 5: Rest of symbol period with clock low
             cells[4].classList.remove('active');
             await delay(SYMBOL_PERIOD - SETUP_TIME - CLOCK_HIGH_TIME - 50);
         }
-        
-        const delay = ms => new Promise(r => setTimeout(r, ms));
-        
-        function calculateCRC8(dataBytes) {
-            let crc = 0;
-            for (let i = 0; i < dataBytes.length; i++) {
-                crc ^= dataBytes[i];
-                for (let j = 0; j < 8; j++) {
-                    if (crc & 0x80) {
-                        crc = (crc << 1) ^ 0x07; // 0x07 is the polynomial
-                    } else {
-                        crc <<= 1;
+
+        function listenForAck(durationMs) {
+            return new Promise(resolve => {
+                const startTime = Date.now();
+                const checkInterval = setInterval(() => {
+                    if (Date.now() - startTime > durationMs) {
+                        clearInterval(checkInterval);
+                        resolve(false); 
+                        return;
                     }
-                }
-                crc &= 0xFF; // Keep it 8-bit
-            }
-            return crc;
+                    
+                    const bufferLength = analyser.frequencyBinCount;
+                    const dataArray = new Uint8Array(bufferLength);
+                    analyser.getByteFrequencyData(dataArray);
+
+                    const targetIndex = Math.floor(TARGET_FREQ * analyser.fftSize / audioCtx.sampleRate);
+                    let energy = 0;
+                    // Check wider window
+                    for (let i = targetIndex - 3; i <= targetIndex + 3; i++) {
+                        if (dataArray[i]) energy += dataArray[i];
+                    }
+                    
+                    if (energy > THRESHOLD) { 
+                        clearInterval(checkInterval);
+                        resolve(true); 
+                    }
+                }, 50); 
+            });
         }
+        const delay = ms => new Promise(r => setTimeout(r, ms));
     </script>
 </body>
 </html>
