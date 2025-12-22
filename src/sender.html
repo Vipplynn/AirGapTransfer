@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Stable Optical Sender</title>
+    <title>Framed Optical Sender (Lab 4)</title>
     <style>
         body { background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; font-family: monospace; color: #0f0; overflow: hidden; }
         .anchor { width: 100px; height: 100px; background: white; border: 5px solid #333; margin: 20px; }
@@ -27,7 +27,7 @@
         <div id="status">Ready</div>
         <input type="text" id="msg" value="HELLO WORLD" style="font-size:1.5rem; text-align:center; padding:10px; border:2px solid #0f0; background:#000; color:#0f0;">
         <button onclick="toggleAlign()" class="secondary">1. ALIGN GRID</button>
-        <button id="btn" onclick="startSequence()">2. SEND DATA</button>
+        <button id="btn" onclick="startSequence()">2. SEND PACKET</button>
     </div>
 
     <script>
@@ -36,10 +36,10 @@
         const btn = document.getElementById('btn');
         const status = document.getElementById('status');
         
-        // SLOW AND STABLE TIMING
-        const SYMBOL_PERIOD = 500;   // 500ms per character (very slow but reliable)
-        const SETUP_TIME = 100;      // 100ms for data to settle
-        const CLOCK_HIGH_TIME = 200; // Clock stays high for 200ms
+        // TIMING CONFIG
+        const SYMBOL_PERIOD = 500;   
+        const SETUP_TIME = 100;      
+        const CLOCK_HIGH_TIME = 200; 
         
         const bitMap = [0, 1, 2, 3, 5, 6, 7, 8];
         let alignMode = false;
@@ -55,7 +55,7 @@
             btn.disabled = true;
             status.innerText = "Stabilizing...";
             await delay(1000); 
-            status.innerText = "Transmitting...";
+            status.innerText = "Transmitting Packet...";
             await transmit();
             status.innerText = "Done";
             btn.disabled = false;
@@ -63,46 +63,86 @@
 
         async function transmit() {
             const text = document.getElementById('msg').value;
-            
-            // Initial sync pattern (all high, then all low)
-            cells.forEach(c => c.classList.add('active')); 
-            await delay(300);
-            cells.forEach(c => c.classList.remove('active')); 
-            await delay(500);
+            const len = text.length;
 
-            for (let i = 0; i < text.length; i++) {
-                const charCode = text.charCodeAt(i);
-                
-                // PHASE 1: Clock LOW, set data bits
-                cells[4].classList.remove('active'); // Clock LOW
-                await delay(50);
-                
-                for (let b = 0; b < 8; b++) {
-                    const bit = (charCode >> b) & 1;
-                    const cellIndex = bitMap[b];
-                    if (bit) cells[cellIndex].classList.add('active');
-                    else cells[cellIndex].classList.remove('active');
-                }
-                
-                // PHASE 2: Wait for data to settle
-                await delay(SETUP_TIME);
-                
-                // PHASE 3: Clock HIGH (signal "read now!")
-                cells[4].classList.add('active');
-                
-                // PHASE 4: Hold clock high
-                await delay(CLOCK_HIGH_TIME);
-                
-                // PHASE 5: Rest of symbol period with clock low
-                cells[4].classList.remove('active');
-                await delay(SYMBOL_PERIOD - SETUP_TIME - CLOCK_HIGH_TIME - 50);
+            if (len > 255) {
+                alert("Message too long! Max 255 chars.");
+                return;
             }
             
-            // End transmission
+            // PREPARE DATA FOR CRC
+            let dataBytes = [];
+            for (let i = 0; i < len; i++) {
+                dataBytes.push(text.charCodeAt(i));
+            }
+            const crcValue = calculateCRC8(dataBytes);
+
+            // === PROTOCOL START ===
+            
+            // 1. Send Header (0xAA)
+            // This wakes up the receiver state machine
+            await sendByte(0xAA);
+
+            // 2. Send Length Byte
+            // Tells receiver how many chars to expect
+            await sendByte(len);
+
+            // 3. Send Payload
+            for (let i = 0; i < len; i++) {
+                await sendByte(text.charCodeAt(i));
+            }
+            
+            await sendByte(crcValue);
+            // === PROTOCOL END ===
+            
+            // Cleanup
             cells.forEach(c => c.classList.remove('active'));
+        }
+
+        // Helper to send a single byte
+        async function sendByte(val) {
+            // PHASE 1: Clock LOW, set data bits
+            cells[4].classList.remove('active'); // Clock LOW
+            await delay(50);
+            
+            for (let b = 0; b < 8; b++) {
+                const bit = (val >> b) & 1;
+                const cellIndex = bitMap[b];
+                if (bit) cells[cellIndex].classList.add('active');
+                else cells[cellIndex].classList.remove('active');
+            }
+            
+            // PHASE 2: Wait for data to settle
+            await delay(SETUP_TIME);
+            
+            // PHASE 3: Clock HIGH (signal "read now!")
+            cells[4].classList.add('active');
+            
+            // PHASE 4: Hold clock high
+            await delay(CLOCK_HIGH_TIME);
+            
+            // PHASE 5: Rest of symbol period with clock low
+            cells[4].classList.remove('active');
+            await delay(SYMBOL_PERIOD - SETUP_TIME - CLOCK_HIGH_TIME - 50);
         }
         
         const delay = ms => new Promise(r => setTimeout(r, ms));
+        
+        function calculateCRC8(dataBytes) {
+            let crc = 0;
+            for (let i = 0; i < dataBytes.length; i++) {
+                crc ^= dataBytes[i];
+                for (let j = 0; j < 8; j++) {
+                    if (crc & 0x80) {
+                        crc = (crc << 1) ^ 0x07; // 0x07 is the polynomial
+                    } else {
+                        crc <<= 1;
+                    }
+                }
+                crc &= 0xFF; // Keep it 8-bit
+            }
+            return crc;
+        }
     </script>
 </body>
 </html>

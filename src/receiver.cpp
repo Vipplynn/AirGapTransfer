@@ -11,6 +11,17 @@ using namespace std;
 bool comparePoints(Point a, Point b) { return a.y < b.y; }
 bool compareContourAreas(const vector<Point>& a, const vector<Point>& b) { return contourArea(a) > contourArea(b); }
 bool isInside(Point p, int width, int height) { return (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height); }
+uint8_t calculateCRC8(const string& data) {
+    uint8_t crc = 0;
+    for (char c : data) {
+        crc ^= (uint8_t)c;
+        for (int j = 0; j < 8; j++) {
+            if (crc & 0x80) crc = (crc << 1) ^ 0x07;
+            else crc <<= 1;
+        }
+    }
+    return crc;
+}
 
 // TUNING VARIABLES
 int THRESH_VAL = 180;
@@ -43,6 +54,12 @@ int main() {
     double lastReadTime = -10000.0;
     const int MIN_READ_INTERVAL = 400;
 
+    // STATE VARIABLES
+    enum State { IDLE, READING_LENGTH, READING_PAYLOAD, READING_CRC };
+    State currentState = IDLE;
+    int payloadLength = 0;
+    string buffer = "";
+    
     while (true) {
         cap >> frame;
         if (frame.empty()) continue;
@@ -153,6 +170,7 @@ int main() {
                 lastReadTime = now;
                 int currentByte = 0;
                 
+                // 1. Bit Extraction Loop (Keep this)
                 for (int b = 0; b < 8; b++) {
                     int idx = bitMap[b];
                     Point p = currentGrid[idx];
@@ -169,11 +187,40 @@ int main() {
                     }
                 }
                 
-                charCount++;
-                if (currentByte >= 32 && currentByte <= 126) {
-                    cout << (char)currentByte << flush;
+                // === STATE MACHINE LOGIC ===
+                cout << "[DEBUG] Rx Byte: " << currentByte << endl; 
+
+                if (currentState == IDLE) {
+                    if (currentByte == 0xAA) { // 170
+                        cout << "[SYNC] Header Detected" << endl;
+                        currentState = READING_LENGTH;
+                    }
+                } 
+                else if (currentState == READING_LENGTH) {
+                    payloadLength = currentByte;
+                    buffer = ""; 
+                    cout << "[INFO] Expecting Payload: " << payloadLength << " bytes" << endl;
+                    currentState = READING_PAYLOAD;
+                } 
+                else if (currentState == READING_PAYLOAD) {
+                    buffer += (char)currentByte;
+                    if (buffer.length() == payloadLength) {
+                        currentState = READING_CRC; // Move to CRC check
+                    }
                 }
-                // Silently ignore non-printable characters (no more hex output)
+                else if (currentState == READING_CRC) {
+                    uint8_t receivedCRC = currentByte;
+                    uint8_t calculatedCRC = calculateCRC8(buffer);
+
+                    if (receivedCRC == calculatedCRC) {
+                        cout << "\n[RECV] VALID PACKET: " << buffer << "\n" << endl;
+                    } else {
+                        cout << "\n[ERR] CRC MISMATCH! (Recv: " << (int)receivedCRC 
+                             << ", Calc: " << (int)calculatedCRC << ") - Discarding.\n" << endl;
+                    }
+                    currentState = IDLE;
+                }
+                // ============================
                 
                 clockWasLow = false;
             }
@@ -202,13 +249,13 @@ int main() {
             // STATUS
             string clockText = "CLK:" + to_string((int)clockAvg) + (clockIsHigh ? " [HIGH]" : " [LOW]");
             putText(frame, clockText, Point(20, 90), FONT_HERSHEY_SIMPLEX, 0.5, Scalar(0,255,255), 2);
-            putText(frame, "Chars: " + to_string(charCount), Point(20, 115), FONT_HERSHEY_SIMPLEX, 0.5, Scalar(0,255,255), 2);
+            putText(frame, "State: " + to_string(currentState), Point(20, 115), FONT_HERSHEY_SIMPLEX, 0.5, Scalar(0,255,255), 2);
         }
 
         imshow("Receiver", frame);
         imshow("Binary View", binary);
     }
     
-    cout << "\n\nTotal characters: " << charCount << endl;
+    std::cout << "\n\nTotal characters: " << charCount << endl;
     return 0;
 }

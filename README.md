@@ -36,8 +36,8 @@ This project follows a strict "first principles" learning approach:
 - [X] **Lab 3: Spatial Multiplexing** (Grid-based transmission)
 
 ### Phase 2: Data Link Layer (Reliability)
-- [ ] **Lab 4: Framing** (Preamble + Header + Payload)
-- [ ] **Lab 5: Error Detection** (CRC Implementation)
+- [X] **Lab 4: Framing** (Preamble + Header + Payload)
+- [X] **Lab 5: Error Detection** (CRC Implementation)
 - [ ] **Lab 6: Audio Control Channel** (ACK/NACK tones)
 
 ### Phase 3: Application Layer
